@@ -73,6 +73,55 @@ export function canRestore(category: Category): boolean {
   return isDeprecated(category)
 }
 
+/**
+ * The nearest deprecated ancestor, or null. The server refuses a restore
+ * underneath one (409), since the item would stay hidden from every picker.
+ */
+export function deprecatedAncestor(
+  items: Category[],
+  category: Category,
+): Category | null {
+  const byId = new Map(items.map((c) => [c.id, c]))
+  const seen = new Set<string>([category.id])
+  let parentId = category.parent_id ?? null
+  while (parentId !== null && !seen.has(parentId)) {
+    const parent = byId.get(parentId)
+    if (!parent) return null
+    if (isDeprecated(parent)) return parent
+    seen.add(parentId)
+    parentId = parent.parent_id ?? null
+  }
+  return null
+}
+
+/**
+ * Why a restore failed, shown next to the row. Written here rather than
+ * echoed from the server: the UI is English, the API's messages are not.
+ *
+ * Only a 409 means "an ancestor is still deprecated"; blaming the parent for a
+ * 403 or an outage would send the admin off restoring the wrong thing.
+ */
+export function describeRestoreRefusal(
+  items: Category[],
+  category: Category,
+  error: unknown,
+): string {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  if (status === 409) {
+    const blocker = deprecatedAncestor(items, category)
+    if (blocker) {
+      return (
+        `"${category.name}" cannot be restored while "${blocker.name}" is ` +
+        `deprecated. Restore "${blocker.name}" first.`
+      )
+    }
+  }
+  if (status === 403) {
+    return `You do not have permission to restore "${category.name}".`
+  }
+  return `"${category.name}" could not be restored. Please try again.`
+}
+
 /** Why a delete will be refused, in words an admin can act on. */
 export function describeUsage(_category: Category, childCount: number): string {
   if (childCount <= 0) return ''
