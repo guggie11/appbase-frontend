@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Tags, Archive, RotateCcw, Pencil, Trash2, Lock } from 'lucide-react'
 import type { Category, CategoryGroup } from '@/shared/api/types'
 import {
@@ -13,6 +13,7 @@ import {
 import {
   buildCategoryTree,
   canRestore,
+  describeRestoreRefusal,
   countChildren,
   describeUsage,
   isDeprecated,
@@ -63,6 +64,34 @@ export function CategoriesPage() {
   const [error, setError] = useState<{ id: string; message: string } | null>(
     null,
   )
+
+  // A row message describes the tree as it was. When the group changes or the
+  // tree reloads (a parent restored elsewhere), it may no longer be true.
+  useEffect(() => {
+    setError(null)
+  }, [activeId, items])
+
+  // A ref, not isPending: a double click lands before React re-renders the
+  // disabled button, so the second click would still fire a request.
+  const restoring = useRef(false)
+
+  const handleRestore = async (category: Category) => {
+    if (restoring.current) return
+    restoring.current = true
+    setError(null)
+    try {
+      await restore.mutateAsync(category.id)
+    } catch (e) {
+      // Without this the button would look dead: nothing else reports a
+      // failed mutation. The status decides what the admin is told.
+      setError({
+        id: category.id,
+        message: describeRestoreRefusal(items, category, e),
+      })
+    } finally {
+      restoring.current = false
+    }
+  }
 
   const handleDelete = async (category: Category) => {
     setError(null)
@@ -474,7 +503,8 @@ export function CategoriesPage() {
                           </button>
                           {canRestore(category) ? (
                             <button
-                              onClick={() => restore.mutate(category.id)}
+                              onClick={() => handleRestore(category)}
+                              disabled={restore.isPending}
                               aria-label={`Restore ${category.name}`}
                               title="Restore"
                               style={iconButton}
