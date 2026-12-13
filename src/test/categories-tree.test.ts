@@ -3,6 +3,8 @@ import {
   buildCategoryTree,
   canDeprecate,
   canRestore,
+  deprecatedAncestor,
+  describeRestoreRefusal,
   describeUsage,
   isDeprecated,
   sortSiblings,
@@ -137,5 +139,83 @@ describe('sortSiblings', () => {
     const a = cat({ id: 'a', name: 'Alpha' })
     const b = cat({ id: 'b', name: 'Beta' })
     expect(sortSiblings([b, a]).map((c) => c.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('describeRestoreRefusal', () => {
+  // #87: the backend answers 409 when an ancestor is still deprecated; the
+  // admin must see why next to the row instead of a button that does nothing.
+  it('names the deprecated ancestor that blocks the restore', () => {
+    const items = [
+      cat({ id: 'java', name: 'Java', status: 'deprecated' }),
+      cat({ id: 'bandung', name: 'Bandung', parent_id: 'java', status: 'deprecated' }),
+    ]
+    const msg = describeRestoreRefusal(items, items[1], { response: { status: 409 } })
+    // The blocker must be named as the thing to restore, not merely mentioned.
+    expect(msg).toContain('Restore "Java" first')
+  })
+
+  it('finds the blocker further up the tree, not just the parent', () => {
+    const items = [
+      cat({ id: 'top', name: 'Top', status: 'deprecated' }),
+      cat({ id: 'mid', name: 'Mid', parent_id: 'top' }),
+      cat({ id: 'leaf', name: 'Leaf', parent_id: 'mid', status: 'deprecated' }),
+    ]
+    expect(describeRestoreRefusal(items, items[2], { response: { status: 409 } })).toContain('Restore "Top" first')
+  })
+
+  it('is written in English, not echoed from the server', () => {
+    const items = [cat({ id: 'solo', name: 'Solo', status: 'deprecated' })]
+    const msg = describeRestoreRefusal(items, items[0], { response: { status: 409 } })
+    expect(msg).not.toMatch(/induk|masih|pulihkan/i)
+    expect(msg.length).toBeGreaterThan(0)
+  })
+
+  it('survives a cycle in a corrupt payload', () => {
+    // Every ancestor is active, so the walk can only stop by noticing the loop.
+    const items = [
+      cat({ id: 'a', name: 'A', parent_id: 'b', status: 'deprecated' }),
+      cat({ id: 'b', name: 'B', parent_id: 'c' }),
+      cat({ id: 'c', name: 'C', parent_id: 'b' }),
+    ]
+    expect(deprecatedAncestor(items, items[0])).toBeNull()
+  })
+})
+
+describe('deprecatedAncestor', () => {
+  it('is null when every ancestor is active', () => {
+    const items = [
+      cat({ id: 'p', name: 'P' }),
+      cat({ id: 'c', name: 'C', parent_id: 'p', status: 'deprecated' }),
+    ]
+    expect(deprecatedAncestor(items, items[1])).toBeNull()
+  })
+})
+
+describe('describeRestoreRefusal and the HTTP status', () => {
+  // Review of #87: the "restore the parent first" advice is only true for a
+  // 409. A 403 or a 500 must not send the admin off restoring a parent.
+  const items = [
+    cat({ id: 'java', name: 'Java', status: 'deprecated' }),
+    cat({ id: 'bandung', name: 'Bandung', parent_id: 'java', status: 'deprecated' }),
+  ]
+  const failure = (status?: number) => (status ? { response: { status } } : new Error('Network Error'))
+
+  it('names the blocker only for a 409', () => {
+    expect(describeRestoreRefusal(items, items[1], failure(409))).toContain('Restore "Java" first')
+  })
+
+  it.each([403, 500])('does not blame the parent for a %i', (status) => {
+    const msg = describeRestoreRefusal(items, items[1], failure(status))
+    expect(msg).not.toContain('Java')
+    expect(msg).toContain('Bandung')
+  })
+
+  it('explains a missing permission in its own words', () => {
+    expect(describeRestoreRefusal(items, items[1], failure(403))).toMatch(/permission/i)
+  })
+
+  it('does not blame the parent when the request never reached the server', () => {
+    expect(describeRestoreRefusal(items, items[1], failure())).not.toContain('Java')
   })
 })
