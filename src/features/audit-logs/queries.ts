@@ -29,3 +29,17 @@ export function useAuditLogs(filters: AuditLogFilters = {}) {
     },
   })
 }
+
+/** Modules the audit table actually holds (backend #127). Replaces a
+ *  hard-coded list that went stale (#89) and would again with each
+ *  generated module. */
+export function useAuditModules() {
+  return useQuery({
+    queryKey: ['audit-logs', 'modules'],
+    queryFn: async () => {
+      const res = await apiClient.get<{ data: string[] }>('/audit-logs/modules')
+      return res.data.data
+    },
+    staleTime: 60_000,
+  })
+}
