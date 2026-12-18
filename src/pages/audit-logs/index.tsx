@@ -1,7 +1,8 @@
 import { useState, useMemo } from 'react'
 import { Download } from 'lucide-react'
 import type { ColumnDef } from '@tanstack/react-table'
-import { useAuditLogs, type AuditLogFilters } from '@/features/audit-logs/queries'
+import { useAuditLogs, useAuditModules, type AuditLogFilters } from '@/features/audit-logs/queries'
+import { moduleLabel } from './modules'
 import type { AuditLog } from '@/shared/api/types'
 import { DataTable } from '@/shared/ui/DataTable'
 
@@ -71,7 +72,13 @@ export function AuditLogsPage() {
     setFilters((prev) => ({ ...prev, [key]: value, page: 1 }))
   }
 
-  const MODULE_OPTIONS = ['', 'auth', 'users', 'roles', 'permissions', 'menus', 'settings', 'audit']
+  const { data: reported = [] } = useAuditModules()
+  // Keep the chosen module listed even if it drops out of the reported set:
+  // otherwise the select reads "All modules" while the table stays filtered.
+  const modules =
+    filters.module && !reported.includes(filters.module)
+      ? [...reported, filters.module].sort()
+      : reported
 
   const columns = useMemo<ColumnDef<AuditLog, unknown>[]>(
     () => [
@@ -163,14 +170,16 @@ export function AuditLogsPage() {
         <div className="section-label" style={{ width: '100%', marginBottom: -8 }}>Filters</div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 140 }}>
-          <label style={{ fontSize: 11, fontWeight: 600, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Module</label>
+          <label htmlFor="audit-module-filter" style={{ fontSize: 11, fontWeight: 600, color: '#9CA3AF', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Module</label>
           <select
+            id="audit-module-filter"
             value={filters.module ?? ''}
             onChange={(e) => setFilter('module', e.target.value)}
             style={filterInputStyle}
           >
-            {MODULE_OPTIONS.map((m) => (
-              <option key={m} value={m}>{m || 'All modules'}</option>
+            <option value="">All modules</option>
+            {modules.map((m) => (
+              <option key={m} value={m}>{moduleLabel(m)}</option>
             ))}
           </select>
         </div>
